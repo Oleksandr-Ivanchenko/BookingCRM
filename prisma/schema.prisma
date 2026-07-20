@@ -1,0 +1,133 @@
+// This is your Prisma schema file for the CRM MVP
+// Learn more: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+// ==========================
+// USER (auth + ownership)
+// ==========================
+model User {
+  id        String   @id @default(cuid())
+  email     String   @unique
+  password  String   // hashed with bcrypt
+  name      String
+  role      Role     @default(USER)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  contacts   Contact[]
+  deals      Deal[]
+  activities Activity[]
+  bookings   Booking[]
+}
+
+enum Role {
+  ADMIN
+  USER
+}
+
+// ==========================
+// CONTACT (client / lead person)
+// ==========================
+model Contact {
+  id        String   @id @default(cuid())
+  name      String
+  email     String?
+  phone     String?
+  company   String?
+  notes     String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  ownerId   String
+  owner     User     @relation(fields: [ownerId], references: [id])
+
+  deals      Deal[]
+  activities Activity[]
+
+  @@index([ownerId])
+}
+
+// ==========================
+// DEAL (sales opportunity)
+// ==========================
+model Deal {
+  id          String     @id @default(cuid())
+  title       String
+  value       Decimal    @default(0)
+  status      DealStatus @default(NEW)
+  closedAt    DateTime?
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+
+  contactId   String
+  contact     Contact    @relation(fields: [contactId], references: [id], onDelete: Cascade)
+
+  ownerId     String
+  owner       User       @relation(fields: [ownerId], references: [id])
+
+  activities  Activity[]
+
+  @@index([contactId])
+  @@index([ownerId])
+  @@index([status])
+}
+
+enum DealStatus {
+  NEW
+  IN_PROGRESS
+  WON
+  LOST
+}
+
+// ==========================
+// ACTIVITY (notes / calls / log entries)
+// ==========================
+model Activity {
+  id        String       @id @default(cuid())
+  type      ActivityType @default(NOTE)
+  content   String
+  createdAt DateTime     @default(now())
+
+  contactId String
+  contact   Contact      @relation(fields: [contactId], references: [id], onDelete: Cascade)
+
+  dealId    String?
+  deal      Deal?        @relation(fields: [dealId], references: [id], onDelete: SetNull)
+
+  authorId  String
+  author    User         @relation(fields: [authorId], references: [id])
+
+  @@index([contactId])
+  @@index([dealId])
+}
+
+enum ActivityType {
+  NOTE
+  CALL
+  EMAIL
+  MEETING
+}
+
+model Booking {
+  id          String   @id @default(cuid())
+  guestName   String
+  guestEmail  String
+  startAt     DateTime
+  endAt       DateTime
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  ownerId     String
+  owner       User     @relation(fields: [ownerId], references: [id])
+
+  @@index([ownerId])
+  @@index([startAt, endAt])
+}
