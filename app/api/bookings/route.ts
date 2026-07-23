@@ -9,10 +9,14 @@ export async function GET(request: Request) {
   }
 
   const bookings = await prisma.booking.findMany({
-    where: { ownerId: user.id },
+    where: {
+      OR: [{ ownerId: user.id }, { clientId: user.id }],
+    },
     orderBy: { startAt: 'asc' },
     include: {
       owner: { select: { id: true, name: true, email: true } },
+      client: { select: { id: true, name: true, email: true } },
+      service: { select: { id: true, title: true, price: true, duration: true } },
     },
   });
 
@@ -26,28 +30,34 @@ export async function POST(request: Request) {
   }
 
   const body = await request.json();
-  const guestName = String(body?.guestName ?? '').trim();
-  const guestEmail = String(body?.guestEmail ?? '').trim().toLowerCase();
+  const serviceId = String(body?.serviceId ?? '').trim();
   const startAt = new Date(body?.startAt);
-  const endAt = new Date(body?.endAt);
 
-  if (!guestName || !guestEmail || Number.isNaN(startAt.getTime()) || Number.isNaN(endAt.getTime())) {
-    return NextResponse.json({ error: 'Guest details and valid dates are required.' }, { status: 400 });
+  if (!serviceId || Number.isNaN(startAt.getTime())) {
+    return NextResponse.json({ error: 'Service and a valid start time are required.' }, { status: 400 });
   }
 
+  const service = await prisma.service.findUnique({
+    where: { id: serviceId },
+    include: { owner: { select: { id: true, name: true, email: true } } },
+  });
+
+  if (!service) {
+    return NextResponse.json({ error: 'Service not found.' }, { status: 404 });
+  }
+
+  const endAt = new Date(startAt.getTime() + service.duration * 60_000);
+
   if (endAt <= startAt) {
-    return NextResponse.json({ error: 'End time must be after start time.' }, { status: 400 });
+    return NextResponse.json({ error: 'Invalid time range.' }, { status: 400 });
   }
 
   const overlapping = await prisma.booking.findFirst({
     where: {
-      ownerId: user.id,
-      OR: [
-        {
-          startAt: { lt: endAt },
-          endAt: { gt: startAt },
-        },
-      ],
+      ownerId: service.ownerId,
+      status: 'CONFIRMED',
+      startAt: { lt: endAt },
+      endAt: { gt: startAt },
     },
   });
 
@@ -57,14 +67,25 @@ export async function POST(request: Request) {
 
   const booking = await prisma.booking.create({
     data: {
-      guestName,
-      guestEmail,
       startAt,
       endAt,
-      ownerId: user.id,
+      serviceId: service.id,
+      ownerId: service.ownerId,
+      clientId: user.id,
     },
     include: {
       owner: { select: { id: true, name: true, email: true } },
+      client: { select: { id: true, name: true, email: true } },
+      service: { select: { id: true, title: true, price: true, duration: true } },
+    },
+  });
+
+  await prisma.notification.create({
+    data: {
+      type: 'NEW_BOOKING',
+      message: `${user.name} записался на «${service.title}» на ${startAt.toLocaleString('ru-RU')}`,
+      userId: service.ownerId,
+      bookingId: booking.id,
     },
   });
 
